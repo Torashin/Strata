@@ -824,6 +824,29 @@ def _pairs(argv: list[str]) -> dict[str, str]:
     return out
 
 
+def _apply_qwen4_reader_device(cfg: dict, asked: str | None) -> None:
+    """`--vision cpu|gpu` for Qwen4 (#9816): it was never written anywhere, so the engine chose (`auto`: the card, and its picture memory reserved).
+    The standalone engine takes `--vision-device`; a config with a "vision" section (the main `strata` engine, the GGUF and Mac builds) reads pictures
+    with strata-vision, whose CPU/GPU choice is the section's "gpu" key (and, for an AMD GPU reader, its `cpu_exe`)."""
+    if asked not in ("gpu", "cpu"):
+        return
+    section = cfg.get("vision")
+    if isinstance(section, dict) and section.get("exe"):
+        if asked == "cpu":
+            section["gpu"] = False
+            if section.get("cpu_exe"):
+                section["exe"] = section.pop("cpu_exe")
+        return
+    args = [str(a) for a in cfg.get("args") or []]
+    if "--vision" not in args:
+        return
+    if "--vision-device" in args[:-1]:
+        args[args.index("--vision-device") + 1] = asked
+    else:
+        args += ["--vision-device", asked]
+    cfg["args"] = args
+
+
 def derive_config(base: dict, s: S.LaunchSettings, *, bool_flags: frozenset[str], log: str | None = None, gpus: "list[int] | dict | None" = None,
                   prev: dict | None = None, defaults: dict | None = None, expert_skip_ok: bool = False) -> dict:
     """The private run config of this launch: the installed one plus the choices that are not setup's (host, port, key, cards, advanced).
@@ -998,6 +1021,7 @@ def derive_config(base: dict, s: S.LaunchSettings, *, bool_flags: frozenset[str]
                 at = cargs.index(vflag)
                 del cargs[at:at + (2 if at + 1 < len(cargs) and not cargs[at + 1].startswith("--") else 1)]
             cfg["args"] = cargs
+        _apply_qwen4_reader_device(cfg, s.vision)
     if "--draft" in extra and not is_inkling:                # --draft on|off is Inkling-2-Mini's engine option: the other engines do not take it
         extra = {k: v for k, v in extra.items() if k != "--draft"}
     a_changes, e_changes = S.as_argv_changes(extra, bool_flags, word_flags) if extra else ({}, {})
