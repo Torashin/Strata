@@ -379,6 +379,42 @@ class StrataServe(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
+    def test_forward_initial_kv_cells_on_explicit_or_implicit_cuda(self):
+        flag = "--kv-init-cells"
+        for cfg in ({**self.CFG, "backend": "cuda"}, self.CFG):
+            with self.subTest(backend=cfg.get("backend")):
+                base = server.engine_args(cfg, announce=False)
+                self.assertNotIn(flag, base)
+                argv = server.engine_args({**cfg, "user_args": [flag, "131072"]}, announce=False)
+                idx = argv.index(flag)
+                self.assertEqual(argv[idx:idx + 2], [flag, "131072"])
+                self.assertEqual(argv[:idx] + argv[idx + 2:], base)
+
+    def test_probe_initial_kv_cells_only_on_hip_when_requested(self):
+        flag = "--kv-init-cells"
+        cfg = {**self.CFG, "backend": "hip"}
+        requested = {**cfg, "user_args": [flag, "65536"]}
+        with mock.patch.object(K, "features", return_value={"serve": "1"}) as probe:
+            base = server.engine_args(cfg, EXE, announce=False)
+            probe.assert_not_called()
+            self.assertNotIn(flag, base)
+            argv = server.engine_args(requested, EXE, announce=False)
+            probe.assert_called_once_with(EXE, requested, extra_args=(flag, "1"))
+        idx = argv.index(flag)
+        self.assertEqual(argv[idx:idx + 2], [flag, "65536"])
+        self.assertEqual(argv[:idx] + argv[idx + 2:], base)
+        with mock.patch.object(K, "features", return_value=None):
+            self.assertEqual(server.engine_args(requested, EXE, announce=False), base)
+        self.assertEqual(server.engine_args(requested, announce=False), base)
+
+    def test_standalone_metal_and_sycl_do_not_take_initial_kv_cells(self):
+        for backend in ("metal", "sycl"):
+            cfg = {**self.CFG, "backend": backend}
+            base = K.strata_engine_args(cfg, announce=False)
+            requested = {**cfg, "user_args": ["--kv-init-cells", "131072"]}
+            with self.subTest(backend=backend):
+                self.assertEqual(K.strata_engine_args(requested, announce=False), base)
+
     def test_the_program_and_the_build(self):
         self.assertTrue(K.is_strata_q4_exe("C:/engine/shapes/q4_lite/strata-q4-lite.exe"))
         self.assertTrue(K.is_strata_q4_exe("/opt/strata-q4-lite"))
