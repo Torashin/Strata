@@ -9169,8 +9169,12 @@ def make_handler(svc: Service):
 
         def _responses_prepare(self, req, cancel=None):
             responses_api.check_request(req)
-            messages = responses_api.input_messages(req)
+            q4 = svc.family == "qwen4"                       # Qwen4 calls only the tools of its tool list: finds go there
+            messages = responses_api.input_messages(req, found_listed=q4)
             tools, names, skipped = responses_api.request_tools(req)
+            if q4:
+                tools, found_names = responses_api.found_tool_list(tools, req)
+                names = {**found_names, **names}
             force = svc.force_text(forced_call(req.get("tool_choice"), tools))   # "required" / {"type": "function", "name": N}
             kw = responses_api.template_kwargs(req, {"reasoning_effort": svc.effort_default()})
             try:
